@@ -1,0 +1,8 @@
+numpy
+scipy
+pandas
+fastapi
+uvicorn[standard]
+pydantic>=2
+pytest
+httpx

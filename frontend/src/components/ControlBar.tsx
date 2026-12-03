@@ -1,0 +1,353 @@
+import React from 'react';
+import {
+  Database,
+  Download,
+  FastForward,
+  Pause,
+  Play,
+  RotateCcw,
+  StepForward,
+  Zap,
+} from 'lucide-react';
+import { ModelConfig, PRESETS, PullMode, REBATE_ON } from '../sim/engine';
+import { SpeedMultiplier } from '../hooks/useSimulationLoop';
+
+interface ControlBarProps {
+  config: ModelConfig;
+  onChangeConfig: (next: ModelConfig) => void;
+  playing: boolean;
+  speed: SpeedMultiplier;
+  onTogglePlay: () => void;
+  onSetSpeed: (s: SpeedMultiplier) => void;
+  onStepPull: () => void;
+  onStepFeatured: () => void;
+  onReset: () => void;
+  onInstant100k: () => void;
+  onExport: (
+    name: 'exact_distributions.json' | 'pull_cycles.csv' | 'patch_trajectories.csv' | 'convergence_log.csv'
+  ) => void;
+  onOpenInspector: () => void;
+  backendStatus: 'online' | 'offline' | 'loading';
+  cycleCount: number;
+}
+
+const SPEEDS: SpeedMultiplier[] = [1, 10, 100, 1000];
+
+export const ControlBar: React.FC<ControlBarProps> = ({
+  config,
+  onChangeConfig,
+  playing,
+  speed,
+  onTogglePlay,
+  onSetSpeed,
+  onStepPull,
+  onStepFeatured,
+  onReset,
+  onInstant100k,
+  onExport,
+  onOpenInspector,
+  backendStatus,
+  cycleCount,
+}) => {
+  const update = (patch: Partial<ModelConfig>) => {
+    onChangeConfig({ ...config, ...patch });
+  };
+
+  const rebateOn = config.starglitter_rebate > 0;
+  const fates = (config.primogems_per_version / 160).toFixed(1).replace(/\.0$/, '');
+  const fatesEff = (config.primogems_per_version / 160 / (1 - config.starglitter_rebate)).toFixed(1);
+
+  return (
+    <header className="sticky top-0 z-30 border-b border-slate-800/90 bg-slate-950/95 backdrop-blur px-4 py-3 shadow-lg">
+      <div className="mx-auto max-w-[1600px] flex flex-col gap-3">
+        {/* Top Row: Title, Playback, Speed, Backend Status, Inspector & Exports */}
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-3">
+            <div className="h-8 w-8 rounded-lg bg-gradient-to-br from-cyan-500 to-violet-500 flex items-center justify-center text-slate-950 font-bold text-sm shadow">
+              GP
+            </div>
+            <div>
+              <h1 className="text-sm font-semibold tracking-tight text-slate-100">
+                Gacha Probability Lab
+              </h1>
+              <div className="flex items-center gap-2 text-[11px] text-slate-400">
+                <span>DTMC & Renewal Explorer</span>
+                <span className="text-slate-600">•</span>
+                <span
+                  className={`inline-flex items-center gap-1 font-medium ${
+                    backendStatus === 'online'
+                      ? 'text-emerald-400'
+                      : backendStatus === 'loading'
+                      ? 'text-amber-400'
+                      : 'text-rose-400'
+                  }`}
+                >
+                  <span
+                    className={`h-1.5 w-1.5 rounded-full ${
+                      backendStatus === 'online'
+                        ? 'bg-emerald-400'
+                        : backendStatus === 'loading'
+                        ? 'bg-amber-400 animate-pulse'
+                        : 'bg-rose-400'
+                    }`}
+                  />
+                  {backendStatus === 'online'
+                    ? 'Exact Engine Online'
+                    : backendStatus === 'loading'
+                    ? 'Solving Exact...'
+                    : 'Backend Offline (Client Fallback)'}
+                </span>
+              </div>
+            </div>
+          </div>
+
+          {/* Playback Controls */}
+          <div className="flex flex-wrap items-center gap-1.5 bg-slate-900/90 border border-slate-800 rounded-lg p-1">
+            <button
+              onClick={onTogglePlay}
+              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-semibold transition cursor-pointer ${
+                playing
+                  ? 'bg-amber-500/20 text-amber-300 border border-amber-500/40 hover:bg-amber-500/30'
+                  : 'bg-cyan-500 text-slate-950 hover:bg-cyan-400'
+              }`}
+            >
+              {playing ? <Pause className="w-3.5 h-3.5" /> : <Play className="w-3.5 h-3.5" />}
+              {playing ? 'Pause' : 'Play'}
+            </button>
+
+            <button
+              onClick={onStepPull}
+              title="Step +1 Pull"
+              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-md text-xs font-medium text-slate-200 hover:bg-slate-800 transition cursor-pointer"
+            >
+              <StepForward className="w-3.5 h-3.5 text-cyan-400" />
+              +1 Pull
+            </button>
+
+            <button
+              onClick={onStepFeatured}
+              title="Step +1 Featured 5-Star"
+              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-md text-xs font-medium text-slate-200 hover:bg-slate-800 transition cursor-pointer"
+            >
+              <FastForward className="w-3.5 h-3.5 text-amber-400" />
+              +1 Featured
+            </button>
+
+            <button
+              onClick={onReset}
+              title="Reset Simulation"
+              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-md text-xs font-medium text-slate-300 hover:bg-slate-800 transition cursor-pointer"
+            >
+              <RotateCcw className="w-3.5 h-3.5" />
+              Reset
+            </button>
+
+            <div className="h-4 w-px bg-slate-800 mx-0.5" />
+
+            <div className="flex items-center gap-0.5">
+              {SPEEDS.map((s) => (
+                <button
+                  key={s}
+                  onClick={() => onSetSpeed(s)}
+                  className={`px-2 py-1 rounded text-[11px] font-mono transition cursor-pointer ${
+                    speed === s
+                      ? 'bg-slate-700 text-cyan-300 font-semibold'
+                      : 'text-slate-400 hover:text-slate-200 hover:bg-slate-800/60'
+                  }`}
+                >
+                  {s.toLocaleString()}x
+                </button>
+              ))}
+            </div>
+
+            <button
+              onClick={onInstant100k}
+              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-md text-xs font-semibold bg-violet-500/20 text-violet-300 border border-violet-500/40 hover:bg-violet-500/30 transition cursor-pointer"
+            >
+              <Zap className="w-3.5 h-3.5" />
+              Instant 100k
+            </button>
+          </div>
+
+          {/* Data Inspector & Exports */}
+          <div className="flex flex-wrap items-center gap-1.5">
+            <button
+              onClick={onOpenInspector}
+              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-md text-xs font-medium bg-slate-800 text-slate-100 border border-slate-700 hover:bg-slate-700 transition cursor-pointer"
+            >
+              <Database className="w-3.5 h-3.5 text-cyan-400" />
+              Inspector ({cycleCount.toLocaleString()})
+            </button>
+
+            <div className="flex items-center gap-1 bg-slate-900 border border-slate-800 rounded-md px-1.5 py-1 text-[11px]">
+              <Download className="w-3 h-3 text-slate-400 mr-0.5" />
+              <button
+                onClick={() => onExport('exact_distributions.json')}
+                className="px-1.5 py-0.5 rounded hover:bg-slate-800 text-slate-300 cursor-pointer"
+                title="Download exact_distributions.json"
+              >
+                exact.json
+              </button>
+              <button
+                onClick={() => onExport('pull_cycles.csv')}
+                className="px-1.5 py-0.5 rounded hover:bg-slate-800 text-slate-300 cursor-pointer"
+                title="Download pull_cycles.csv"
+              >
+                cycles.csv
+              </button>
+              <button
+                onClick={() => onExport('patch_trajectories.csv')}
+                className="px-1.5 py-0.5 rounded hover:bg-slate-800 text-slate-300 cursor-pointer"
+                title="Download patch_trajectories.csv"
+              >
+                patches.csv
+              </button>
+              <button
+                onClick={() => onExport('convergence_log.csv')}
+                className="px-1.5 py-0.5 rounded hover:bg-slate-800 text-slate-300 cursor-pointer"
+                title="Download convergence_log.csv"
+              >
+                conv.csv
+              </button>
+            </div>
+          </div>
+        </div>
+
+        {/* Bottom Row: Model Parameters */}
+        <div className="flex flex-wrap items-center gap-x-5 gap-y-2 text-xs bg-slate-900/60 border border-slate-800/80 rounded-lg px-3 py-2">
+          {/* Mode Toggle */}
+          <div className="flex items-center gap-1.5">
+            <span className="text-slate-400 font-medium">Mode:</span>
+            <div className="inline-flex rounded-md bg-slate-950 p-0.5 border border-slate-800">
+              {(
+                [
+                  { id: 'classic_5050', label: 'Classic 50/50' },
+                  { id: 'capturing_radiance', label: 'Capturing Radiance' },
+                ] as { id: PullMode; label: string }[]
+              ).map((opt) => (
+                <button
+                  key={opt.id}
+                  onClick={() => update({ mode: opt.id })}
+                  className={`px-2.5 py-1 rounded text-[11px] font-medium transition cursor-pointer ${
+                    config.mode === opt.id
+                      ? opt.id === 'capturing_radiance'
+                        ? 'bg-violet-500/25 text-violet-200 border border-violet-500/40'
+                        : 'bg-cyan-500/20 text-cyan-200 border border-cyan-500/40'
+                      : 'text-slate-400 hover:text-slate-200'
+                  }`}
+                >
+                  {opt.label}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {/* Primogems / Patch + Presets */}
+          <div className="flex items-center gap-2">
+            <span className="text-slate-400">
+              P:{' '}
+              <span className="font-mono text-slate-100 font-semibold">
+                {config.primogems_per_version.toLocaleString()}
+              </span>{' '}
+              <span className="text-slate-500">
+                ({rebateOn ? `${fates}→${fatesEff}` : fates} Fates)
+              </span>
+            </span>
+            <input
+              type="range"
+              min={1600}
+              max={32000}
+              step={160}
+              value={config.primogems_per_version}
+              onChange={(e) => update({ primogems_per_version: Number(e.target.value) })}
+              className="w-28 accent-cyan-400 cursor-pointer"
+            />
+            <div className="flex items-center gap-1">
+              {(
+                [
+                  { key: 'f2p', label: 'F2P', val: PRESETS.f2p },
+                  { key: 'welkin', label: 'Welkin', val: PRESETS.welkin },
+                  { key: 'welkin_bp', label: 'W+BP', val: PRESETS.welkin_bp },
+                ] as const
+              ).map((p) => (
+                <button
+                  key={p.key}
+                  onClick={() => update({ primogems_per_version: p.val })}
+                  className={`px-1.5 py-0.5 rounded text-[10px] font-medium border cursor-pointer ${
+                    config.primogems_per_version === p.val
+                      ? 'bg-cyan-500/20 border-cyan-500/50 text-cyan-200'
+                      : 'bg-slate-900 border-slate-700 text-slate-400 hover:text-slate-200'
+                  }`}
+                >
+                  {p.label}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {/* Horizon T */}
+          <div className="flex items-center gap-2">
+            <span className="text-slate-400">
+              Horizon t: <span className="font-mono text-slate-100">{config.horizon_T}</span>
+            </span>
+            <input
+              type="range"
+              min={1}
+              max={30}
+              step={1}
+              value={config.horizon_T}
+              onChange={(e) => update({ horizon_T: Number(e.target.value) })}
+              className="w-20 accent-cyan-400 cursor-pointer"
+            />
+          </div>
+
+          {/* Target Copies m */}
+          <div className="flex items-center gap-1.5">
+            <span className="text-slate-400">Copies m:</span>
+            <select
+              value={config.target_copies}
+              onChange={(e) => update({ target_copies: Number(e.target.value) })}
+              className="bg-slate-950 border border-slate-700 rounded px-1.5 py-0.5 text-xs font-mono text-slate-100 cursor-pointer"
+            >
+              {[1, 2, 3, 4, 5, 6, 7].map((m) => (
+                <option key={m} value={m}>
+                  {m} (C{m - 1})
+                </option>
+              ))}
+            </select>
+          </div>
+
+          {/* Starglitter Rebate */}
+          <label className="inline-flex items-center gap-1.5 cursor-pointer select-none">
+            <input
+              type="checkbox"
+              checked={rebateOn}
+              onChange={(e) => update({ starglitter_rebate: e.target.checked ? REBATE_ON : 0.0 })}
+              className="accent-cyan-400 rounded cursor-pointer"
+            />
+            <span className="text-slate-300">Rebate (11.7%)</span>
+          </label>
+
+          {/* Banner Desire Probability q */}
+          <div className="flex items-center gap-2">
+            <span className="text-slate-400">
+              Desire q:{' '}
+              <span className="font-mono text-slate-100">
+                {config.banner_desire_prob.toFixed(2)}
+              </span>
+            </span>
+            <input
+              type="range"
+              min={0.05}
+              max={1.0}
+              step={0.05}
+              value={config.banner_desire_prob}
+              onChange={(e) => update({ banner_desire_prob: Number(e.target.value) })}
+              className="w-20 accent-amber-400 cursor-pointer"
+            />
+          </div>
+        </div>
+      </div>
+    </header>
+  );
+};

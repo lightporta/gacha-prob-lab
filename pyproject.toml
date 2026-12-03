@@ -1,0 +1,41 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "gacha-prob-lab"
+version = "1.0.0"
+description = "Exact DTMC & Renewal Process probability modeling engine and animated distribution explorer for Genshin Impact gacha mechanics."
+readme = "README.md"
+requires-python = ">=3.11"
+license = { text = "MIT" }
+authors = [{ name = "lightporta" }]
+keywords = [
+    "markov-chain",
+    "renewal-process",
+    "monte-carlo",
+    "probability",
+    "gacha",
+    "genshin-impact",
+    "fastapi",
+]
+dependencies = [
+    "numpy",
+    "scipy",
+    "pandas",
+    "fastapi",
+    "uvicorn[standard]",
+    "pydantic>=2",
+]
+
+[project.optional-dependencies]
+dev = ["pytest", "httpx"]
+
+[project.scripts]
+gacha-prob-lab = "backend.cli:main"
+
+[tool.setuptools.packages.find]
+include = ["backend*"]
+
+[tool.pytest.ini_options]
+testpaths = ["backend/tests"]
