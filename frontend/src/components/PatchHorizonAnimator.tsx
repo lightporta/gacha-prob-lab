@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
 import { ExactBundle } from '../api';
 import {
   ClientPatchBatchResult,
@@ -9,6 +9,7 @@ import {
   simulatePatchBatchClient,
 } from '../sim/engine';
 import { SpeedMultiplier } from '../hooks/useSimulationLoop';
+import { useI18n } from '../i18n/I18nProvider';
 
 interface PatchHorizonAnimatorProps {
   config: ModelConfig;
@@ -41,27 +42,33 @@ export const PatchHorizonAnimator: React.FC<PatchHorizonAnimatorProps> = ({
   speed,
   resetSignal,
 }) => {
+  const { t, formatNumber } = useI18n();
   const [animT, setAnimT] = useState<number>(config.horizon_T);
   const fanCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const sawtoothCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const tRef = useRef(t);
+  tRef.current = t;
 
+  // The 1,500-path Monte Carlo batch is the most expensive client computation.
+  // Deferring it to a low-priority render keeps slider drags responsive.
+  const deferredConfig = useDeferredValue(config);
   const clientBatch: ClientPatchBatchResult = useMemo(
-    () => simulatePatchBatchClient(config, 1500, 1337),
-    [config]
+    () => simulatePatchBatchClient(deferredConfig, 1500, 1337),
+    [deferredConfig]
   );
 
   // Fallback CLT & asymptote when backend exactBundle is unavailable
   const fallbackMetrics = useMemo(() => {
-    const f1 = computeFFeat(config);
+    const f1 = computeFFeat(deferredConfig);
     const moments = pmfMoments(f1);
-    const { C_eff } = effectiveIncome(config);
+    const { C_eff } = effectiveIncome(deferredConfig);
     return {
       mu: moments.mean,
       sigma2: moments.variance,
       asymptote: C_eff / moments.mean,
       C_eff,
     };
-  }, [config]);
+  }, [deferredConfig]);
 
   useEffect(() => {
     setAnimT(config.horizon_T);
@@ -97,7 +104,9 @@ export const PatchHorizonAnimator: React.FC<PatchHorizonAnimatorProps> = ({
     const { ctx, w, h } = info;
     ctx.clearRect(0, 0, w, h);
 
-    const T = config.horizon_T;
+    // While the deferred Monte Carlo batch catches up, never index past its
+    // arrays: the chart briefly shows the available prefix instead of crashing.
+    const T = Math.min(config.horizon_T, clientBatch.T);
     const padL = 44;
     const padR = 16;
     const padT = 18;
@@ -286,7 +295,7 @@ export const PatchHorizonAnimator: React.FC<PatchHorizonAnimatorProps> = ({
     const { ctx, w, h } = info;
     ctx.clearRect(0, 0, w, h);
 
-    const T = config.horizon_T;
+    const T = Math.min(config.horizon_T, Math.max(1, clientBatch.T));
     const exactPatches = exactBundle?.xt?.patches;
     const asymptote = exactBundle?.xt?.asymptote ?? fallbackMetrics.asymptote;
 
@@ -352,10 +361,11 @@ export const PatchHorizonAnimator: React.FC<PatchHorizonAnimatorProps> = ({
     ctx.fillStyle = '#64748b';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'top';
-    ctx.fillText('Patch t = 1..' + T, padL + pw / 2, padT + ph + 4);
-  }, [config, exactBundle, clientBatch, fallbackMetrics]);
+    ctx.fillText(tRef.current('patch.canvasAxis', { T }), padL + pw / 2, padT + ph + 4);
+  }, [config, exactBundle, clientBatch, fallbackMetrics, t]);
 
-  const curIdx = Math.min(config.horizon_T, Math.max(1, animT)) - 1;
+  const curIdx =
+    Math.max(0, Math.min(config.horizon_T, Math.max(1, animT), clientBatch.T) - 1);
   const curExact = exactBundle?.xt?.patches?.[curIdx];
   const curEmp = clientBatch.perT[curIdx];
   const activePlayer = clientBatch.samplePaths[0];
@@ -368,30 +378,26 @@ export const PatchHorizonAnimator: React.FC<PatchHorizonAnimatorProps> = ({
     <section className="rounded-xl border border-slate-800 bg-slate-900/70 p-4 flex flex-col gap-3">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div>
-          <h2 className="text-sm font-semibold text-slate-100">
-            3. Constant-Income Time-Horizon Animator (X(t) over Patches)
-          </h2>
+          <h2 className="text-sm font-semibold text-slate-100">{t('patch.title')}</h2>
           <div className="flex flex-wrap items-center gap-3 text-[11px] text-slate-400 mt-0.5">
             <span className="inline-flex items-center gap-1">
-              <span className="h-2 w-3 rounded-sm bg-sky-400/30 border border-sky-400" /> Exact P10–P90 Fan &amp; P50
+              <span className="h-2 w-3 rounded-sm bg-sky-400/30 border border-sky-400" /> {t('patch.legend.fan')}
             </span>
             <span className="inline-flex items-center gap-1">
-              <span className="w-3 border-t-2 border-dashed border-amber-400" /> Renewal CLT Bands
+              <span className="w-3 border-t-2 border-dashed border-amber-400" /> {t('patch.legend.clt')}
             </span>
             <span className="inline-flex items-center gap-1">
-              <span className="w-3 border-t-2 border-fuchsia-400" /> Highlighted Player
+              <span className="w-3 border-t-2 border-fuchsia-400" /> {t('patch.legend.player')}
             </span>
             {savingMode && (
-              <span className="text-amber-300/90 font-medium">
-                (Exact &amp; CLT bands assume continuous spending q=1.0)
-              </span>
+              <span className="text-amber-300/90 font-medium">{t('patch.legend.assumption')}</span>
             )}
           </div>
         </div>
 
         <div className="flex items-center gap-3 text-xs">
           <span className="text-slate-400">
-            Patch <span className="font-mono text-fuchsia-300 font-semibold">t = {animT}</span> / {config.horizon_T}
+            {t('patch.patch', { t: animT, T: config.horizon_T })}
           </span>
           <input
             type="range"
@@ -414,9 +420,11 @@ export const PatchHorizonAnimator: React.FC<PatchHorizonAnimatorProps> = ({
         <div className="lg:col-span-4 flex flex-col gap-3">
           <div className="flex-1 rounded-lg border border-slate-800/80 bg-slate-950/70 p-2.5 flex flex-col">
             <div className="flex items-center justify-between text-[11px] mb-1">
-              <span className="font-medium text-slate-200">Pity Sawtooth: E[X(t)] / t</span>
+              <span className="font-medium text-slate-200">{t('patch.sawtooth')}</span>
               <span className="font-mono text-amber-300">
-                Asym: {(exactBundle?.xt?.asymptote ?? fallbackMetrics.asymptote).toFixed(3)}/patch
+                {t('patch.asymptote', {
+                  value: (exactBundle?.xt?.asymptote ?? fallbackMetrics.asymptote).toFixed(3),
+                })}
               </span>
             </div>
             <div className="flex-1 min-h-[115px]">
@@ -427,7 +435,9 @@ export const PatchHorizonAnimator: React.FC<PatchHorizonAnimatorProps> = ({
           <div className="rounded-lg border border-slate-800/80 bg-slate-950/70 p-3 flex flex-col gap-2 text-xs">
             <div className="grid grid-cols-2 gap-2">
               <div>
-                <div className="text-[10px] uppercase text-slate-400">E[X({animT})] Exact / CLT</div>
+                <div className="text-[10px] uppercase text-slate-400">
+                  {t('patch.exactVsClt', { t: animT })}
+                </div>
                 <div className="font-mono font-semibold text-sky-300">
                   {curExact ? curExact.mean.toFixed(2) : curEmp.mean.toFixed(2)}{' '}
                   <span className="text-slate-500">/</span>{' '}
@@ -439,11 +449,13 @@ export const PatchHorizonAnimator: React.FC<PatchHorizonAnimatorProps> = ({
                 </div>
               </div>
               <div>
-                <div className="text-[10px] uppercase text-slate-400">MC Mean ({clientBatch.nSims} sims)</div>
+                <div className="text-[10px] uppercase text-slate-400">
+                  {t('patch.mcMean', { n: formatNumber(clientBatch.nSims) })}
+                </div>
                 <div className="font-mono font-semibold text-slate-100">
                   {curEmp.mean.toFixed(2)}{' '}
                   <span className="text-slate-500 text-[11px]">
-                    [P10:{curEmp.P10}, P90:{curEmp.P90}]
+                    {t('patch.quantileRange', { p10: curEmp.P10, p90: curEmp.P90 })}
                   </span>
                 </div>
               </div>
@@ -453,13 +465,10 @@ export const PatchHorizonAnimator: React.FC<PatchHorizonAnimatorProps> = ({
               <div className="pt-1.5 border-t border-slate-800/80 flex flex-col gap-1.5">
                 <div className="flex items-center justify-between text-[11px]">
                   <span className="text-slate-300">
-                    Highlighted Reserve W_{animT}:{' '}
-                    <span className="font-mono text-cyan-300 font-semibold">
-                      {curWallet.toFixed(1)} Fates
-                    </span>
+                    {t('patch.reserve', { t: animT, value: curWallet.toFixed(1) })}
                   </span>
                   <span className="text-rose-300 font-mono">
-                    Miss Prob: {(curEmp.missProb * 100).toFixed(1)}%
+                    {t('patch.missProb', { value: (curEmp.missProb * 100).toFixed(1) })}
                   </span>
                 </div>
                 <div className="h-2 w-full rounded-full bg-slate-800 overflow-hidden">

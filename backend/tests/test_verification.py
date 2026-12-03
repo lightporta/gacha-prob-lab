@@ -15,10 +15,13 @@ from backend.exact_solver import (
     build_transition_matrices,
     consolidated_win_rate,
     exact_bundle,
+    featured_share,
+    implied_trigger_for_rate,
     n1_stationary_pmf,
     n_any_pmf,
     nm_fft_classic,
     nm_sparse_dp,
+    state_values,
     stationary_r,
     xt_sparse_dp,
 )
@@ -233,3 +236,102 @@ def test_cli_export_creates_all_files(tmp_path) -> None:
         "ks_statistic",
         "l1_error",
     ]
+
+
+def test_streak_reset_calibrates_official_55_percent() -> None:
+    """The streak-reset variant can reproduce the published 55.000% exactly."""
+    p = implied_trigger_for_rate(0.55, "streak_reset")
+    assert p is not None
+    assert 0.04 < p < 0.045
+
+    cfg = ModelConfig(
+        mode="capturing_radiance",
+        cr_variant="streak_reset",
+        cr_trigger_probs=[p, p, p, 1.0],
+    )
+    assert abs(consolidated_win_rate(cfg) - 0.55) < 1e-10
+    # Zero triggers give 8/15; the forced rescue alone cannot reach 55%.
+    bare = ModelConfig(mode="capturing_radiance", cr_variant="streak_reset")
+    assert abs(consolidated_win_rate(bare) - 8.0 / 15.0) < 1e-12
+    # The decrement counter already sits at 5/9 with zero triggers.
+    assert implied_trigger_for_rate(0.55, "counter_decrement") is None
+
+
+def test_streak_reset_n1_matches_sparse_dp() -> None:
+    p = implied_trigger_for_rate(0.55, "streak_reset")
+    assert p is not None
+    cfg = ModelConfig(
+        mode="capturing_radiance",
+        cr_variant="streak_reset",
+        cr_trigger_probs=[p, p, p, 1.0],
+    )
+    closed = n1_stationary_pmf(cfg)
+    dp = nm_sparse_dp(cfg, 1, start="stationary")
+    assert np.abs(closed - dp).max() < 1e-10
+    assert abs(closed.sum() - 1.0) < 1e-12
+
+
+def test_streak_reset_transition_rows_and_mc() -> None:
+    p = implied_trigger_for_rate(0.55, "streak_reset")
+    assert p is not None
+    cfg = ModelConfig(
+        mode="capturing_radiance",
+        cr_variant="streak_reset",
+        cr_trigger_probs=[p, p, p, 1.0],
+    )
+    P0, P1 = build_transition_matrices(cfg)
+    assert np.allclose(np.asarray((P0 + P1).sum(axis=1)).ravel(), 1.0, atol=1e-12)
+
+    df = simulate_cycles(cfg, n=100_000, seed=2024)
+    last = convergence_log(df, cfg).iloc[-1]
+    assert last["ks_statistic"] < 0.01
+    assert abs(last["emp_mean"] - last["exact_mean"]) < 0.5
+
+
+def test_state_values_are_exact_cost_to_go() -> None:
+    """V(0, 0, r) must equal the expected featured-cycle length from r."""
+    p = implied_trigger_for_rate(0.55, "streak_reset")
+    assert p is not None
+    cfg = ModelConfig(
+        mode="capturing_radiance",
+        cr_variant="streak_reset",
+        cr_trigger_probs=[p, p, p, 1.0],
+    )
+    sv = state_values(cfg)
+    mu_any = float(np.dot(np.arange(1, 91), n_any_pmf(cfg)))
+    for r in range(4):
+        w_r = 0.5 + 0.5 * (1.0 if r == 3 else p)
+        expected = mu_any * (2.0 - w_r)
+        assert abs(sv["cycle_start"][r] - expected) < 1e-9
+
+    # Guarantee state: expected residual pull count to the next 5-star.
+    hazard = np.array([min(1.0, 0.006 + 0.06 * (n - 73)) if n > 73 else 0.006 for n in range(1, 91)])
+    hazard[-1] = 1.0
+    guarantee = np.ones(90)
+    for k in range(88, -1, -1):
+        guarantee[k] = 1.0 + (1.0 - hazard[k]) * guarantee[k + 1]
+    entry_g1 = next(item for item in sv["by_g_r"] if item["g"] == 1 and item["r"] == 0)
+    assert np.allclose(entry_g1["values"], guarantee, atol=1e-12)
+
+    # A 5-star share sanity check: one featured per 2 - w_bar 5-stars.
+    assert abs(featured_share(cfg) - 1.0 / (2.0 - 0.55)) < 1e-12
+    # Classic mode still has a valid 2-column state value table.
+    classic = state_values(ModelConfig())
+    assert len(classic["by_g_r"]) == 2 and len(classic["cycle_start"]) == 1
+
+
+def test_api_model_info() -> None:
+    client = TestClient(app)
+    resp = client.get("/api/model")
+    assert resp.status_code == 200
+    data = resp.json()
+    assert data["official"]["consolidated_featured_rate"] == 0.55
+    assert data["counter_can_reach_official"] is False
+    assert abs(data["implied_streak_trigger"] - 0.042122) < 1e-5
+
+
+def test_cli_official_55_flag(capsys) -> None:
+    cli_main(["summary", "--official-55", "--preset", "f2p"])
+    out = capsys.readouterr().out
+    assert "streak_reset" in out
+    assert "0.5500 (official 55.000%)" in out

@@ -13,6 +13,15 @@ TAG_CAPTURING_RADIANCE = "CAPTURING_RADIANCE"
 TAG_LOST_5050 = "LOST_5050"
 
 
+def cr_trigger_at(r: int, cfg: ModelConfig) -> float:
+    """Capturing Radiance trigger probability at radiance counter r.
+
+    ``r == 3`` is the guaranteed-rescue state in both variants, so the stored
+    fourth entry is ignored and treated as 1.0.
+    """
+    return 1.0 if r >= 3 else float(cfg.cr_trigger_probs[r])
+
+
 def hazard(n: int, cfg: ModelConfig | None = None) -> float:
     """Single-pull 5-star hazard rate h(n) for pull n = k + 1 (1 <= n <= hard_pity)."""
     if cfg is None:
@@ -51,12 +60,14 @@ def five_star_outcomes(
         ]
 
     # Capturing Radiance mode (g == 0)
-    p = float(cfg.cr_trigger_probs[r])
+    p = cr_trigger_at(r, cfg)
+    win_r = 0 if cfg.cr_variant == "streak_reset" else max(r - 1, 0)
+    cr_r = 0 if cfg.cr_variant == "streak_reset" else 1
     outcomes: list[tuple[float, bool, str, int, int]] = [
-        (0.5, True, TAG_WON_5050, 0, max(r - 1, 0)),
+        (0.5, True, TAG_WON_5050, 0, win_r),
     ]
     if p > 0.0:
-        outcomes.append((0.5 * p, True, TAG_CAPTURING_RADIANCE, 0, 1))
+        outcomes.append((0.5 * p, True, TAG_CAPTURING_RADIANCE, 0, cr_r))
     if p < 1.0:
         outcomes.append((0.5 * (1.0 - p), False, TAG_LOST_5050, 1, min(r + 1, 3)))
     return outcomes

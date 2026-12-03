@@ -8,8 +8,8 @@ from scipy import sparse
 from scipy.signal import fftconvolve
 from scipy.stats import norm
 
-from backend.config import ModelConfig
-from backend.mechanics import five_star_outcomes, hazard_array
+from backend.config import OFFICIAL_WISH_RATES, ModelConfig
+from backend.mechanics import cr_trigger_at, five_star_outcomes, hazard_array
 
 
 def _moments_from_pmf(support: np.ndarray, pmf: np.ndarray) -> tuple[float, float, float]:
@@ -48,11 +48,13 @@ def stationary_r(cfg: ModelConfig) -> np.ndarray:
 
     T = np.zeros((4, 4), dtype=np.float64)
     for r in range(4):
-        p = float(cfg.cr_trigger_probs[r])
-        # Direct 50/50 win: r -> max(r - 1, 0)
-        T[r, max(r - 1, 0)] += 0.5
-        # Capturing Radiance rescue: r -> 1
-        T[r, 1] += 0.5 * p
+        p = cr_trigger_at(r, cfg)
+        win_target = 0 if cfg.cr_variant == "streak_reset" else max(r - 1, 0)
+        cr_target = 0 if cfg.cr_variant == "streak_reset" else 1
+        # Direct 50/50 win
+        T[r, win_target] += 0.5
+        # Capturing Radiance rescue
+        T[r, cr_target] += 0.5 * p
         # Loss -> guaranteed featured -> cycle ends with r -> min(r + 1, 3)
         T[r, min(r + 1, 3)] += 0.5 * (1.0 - p)
 
@@ -83,8 +85,50 @@ def consolidated_win_rate(cfg: ModelConfig) -> float:
     if cfg.mode == "classic_5050":
         return 0.5
     pi = stationary_r(cfg)
-    w = np.array([0.5 + 0.5 * float(cfg.cr_trigger_probs[r]) for r in range(4)], dtype=np.float64)
+    w = np.array([0.5 + 0.5 * cr_trigger_at(r, cfg) for r in range(4)], dtype=np.float64)
     return float(np.dot(pi, w))
+
+
+def featured_share(cfg: ModelConfig) -> float:
+    """Steady-state fraction of 5-stars that are the featured character.
+
+    A featured cycle costs one 5-star with probability w_bar (direct win or
+    Capturing Radiance) and two 5-stars with probability 1 - w_bar (loss plus
+    guarantee), so the expected 5-stars per cycle is 2 - w_bar.
+    """
+    return 1.0 / (2.0 - consolidated_win_rate(cfg))
+
+
+def _win_rate_for_trigger(p: float, variant: str) -> float:
+    cfg = ModelConfig(
+        mode="capturing_radiance",
+        cr_variant=variant,  # type: ignore[arg-type]
+        cr_trigger_probs=[float(p), float(p), float(p), 1.0],
+    )
+    return consolidated_win_rate(cfg)
+
+
+def implied_trigger_for_rate(
+    target: float = 0.55, variant: str = "streak_reset"
+) -> float | None:
+    """Constant 50/50 trigger probability whose consolidated rate equals target.
+
+    Returns ``None`` when the target is unreachable for the variant. The
+    counter-decrement variant already starts at 5/9 ~ 0.5556 with zero
+    triggers, so it cannot represent the published 55.000% aggregate.
+    """
+    lo = _win_rate_for_trigger(0.0, variant)
+    hi = _win_rate_for_trigger(1.0, variant)
+    if target < lo - 1e-12 or target > hi + 1e-12:
+        return None
+    a, b = 0.0, 1.0
+    for _ in range(80):
+        mid = 0.5 * (a + b)
+        if _win_rate_for_trigger(mid, variant) < target:
+            a = mid
+        else:
+            b = mid
+    return 0.5 * (a + b)
 
 
 def n1_stationary_pmf(cfg: ModelConfig) -> np.ndarray:
@@ -132,13 +176,39 @@ def state_index(k: int, g: int, r: int, cfg: ModelConfig) -> int:
     return k + K * (g + 2 * r)
 
 
+def _transition_key(cfg: ModelConfig) -> tuple:
+    """Cache key for the (P0, P1) kernel — only transition-relevant fields."""
+    return (
+        cfg.mode,
+        cfg.cr_variant,
+        tuple(float(x) for x in cfg.cr_trigger_probs),
+        float(cfg.base_rate),
+        int(cfg.soft_pity_start),
+        float(cfg.ramp),
+        int(cfg.hard_pity),
+    )
+
+
+_TRANSITION_CACHE: dict[tuple, tuple[sparse.csr_matrix, sparse.csr_matrix]] = {}
+_TRANSITION_CACHE_MAX = 32
+
+
 def build_transition_matrices(cfg: ModelConfig) -> tuple[sparse.csr_matrix, sparse.csr_matrix]:
     """Build sparse (P0, P1) transition matrices over (k, g, r).
 
     P0 contains transitions that do NOT produce a featured 5-star;
     P1 contains transitions that DO produce a featured 5-star.
     P = P0 + P1 is row-stochastic.
+
+    The kernel depends only on the pity/CR parameters, so it is cached and
+    reused across N_1..N_7 and X(t) (which otherwise rebuild it eight times
+    per exact bundle).
     """
+    key = _transition_key(cfg)
+    cached = _TRANSITION_CACHE.get(key)
+    if cached is not None:
+        return cached
+
     K = cfg.hard_pity
     R = _r_size(cfg)
     S = K * 2 * R
@@ -176,7 +246,57 @@ def build_transition_matrices(cfg: ModelConfig) -> tuple[sparse.csr_matrix, spar
 
     row_sums = np.asarray((P0 + P1).sum(axis=1)).ravel()
     assert np.allclose(row_sums, 1.0, atol=1e-12), "Transition matrix P0 + P1 is not row-stochastic"
+
+    if len(_TRANSITION_CACHE) >= _TRANSITION_CACHE_MAX:
+        _TRANSITION_CACHE.pop(next(iter(_TRANSITION_CACHE)))
+    _TRANSITION_CACHE[key] = (P0, P1)
     return P0, P1
+
+
+def state_values(cfg: ModelConfig) -> dict:
+    """Exact cost-to-go V(k, g, r): expected pulls until the next featured 5-star.
+
+    From g = 1 the next 5-star is guaranteed featured, so V is a pure waiting
+    time. From g = 0 a loss lands in (0, 1, r + 1), whose value is already
+    known, so the recursion closes without a linear solve.
+    """
+    K = cfg.hard_pity
+    R = _r_size(cfg)
+    h = hazard_array(cfg)
+
+    guarantee = np.zeros((R, K), dtype=np.float64)
+    guarantee[:, K - 1] = 1.0
+    for k in range(K - 2, -1, -1):
+        guarantee[:, k] = 1.0 + (1.0 - h[k]) * guarantee[:, k + 1]
+
+    fifty = np.zeros((R, K), dtype=np.float64)
+    for r in range(R):
+        p = cr_trigger_at(r, cfg) if cfg.mode == "capturing_radiance" else 0.0
+        loss_prob = 0.5 * (1.0 - p)
+        next_guaranteed = guarantee[min(r + 1, 3) if cfg.mode == "capturing_radiance" else 0, 0]
+        a = np.zeros(K, dtype=np.float64)
+        b = np.zeros(K, dtype=np.float64)
+        a[K - 1] = 1.0
+        # At k = K - 1 the next pull is hard pity (h = 1); a 50/50 loss still
+        # adds a guaranteed 5-star, so the loss term survives.
+        b[K - 1] = loss_prob
+        for k in range(K - 2, -1, -1):
+            hk = float(h[k])
+            a[k] = 1.0 + (1.0 - hk) * a[k + 1]
+            b[k] = (1.0 - hk) * b[k + 1] + hk * loss_prob
+        fifty[r] = a + b * next_guaranteed
+
+    by_g_r = []
+    for g in range(2):
+        for r in range(R):
+            values = fifty[r] if g == 0 else guarantee[r]
+            by_g_r.append({"g": g, "r": r, "values": [float(x) for x in values]})
+
+    return {
+        "support_k": list(range(K)),
+        "by_g_r": by_g_r,
+        "cycle_start": [float(x) for x in fifty[:, 0]],
+    }
 
 
 def _initial_distribution(cfg: ModelConfig, start: str = "config") -> np.ndarray:
@@ -337,6 +457,7 @@ def _cached_exact_bundle(cache_key: tuple) -> dict:
         starglitter_rebate,
         banner_desire_prob,
         mode,
+        cr_variant,
         cr_trigger_probs,
         base_rate,
         soft_pity_start,
@@ -354,6 +475,7 @@ def _cached_exact_bundle(cache_key: tuple) -> dict:
         starglitter_rebate=starglitter_rebate,
         banner_desire_prob=banner_desire_prob,
         mode=mode,
+        cr_variant=cr_variant,
         cr_trigger_probs=list(cr_trigger_probs),
         base_rate=base_rate,
         soft_pity_start=soft_pity_start,
@@ -432,6 +554,18 @@ def _cached_exact_bundle(cache_key: tuple) -> dict:
             "mu": float(mean1),
             "sigma2": float(var1),
             "stationary_r": [float(x) for x in pi_r],
+            "featured_share": float(featured_share(cfg)),
+            "official": {
+                "base_5star_rate": float(OFFICIAL_WISH_RATES["base_5star_rate"]),
+                "consolidated_5star_rate": float(OFFICIAL_WISH_RATES["consolidated_5star_rate"]),
+                "cr_base_trigger_per_wish": float(OFFICIAL_WISH_RATES["cr_base_trigger_per_wish"]),
+                "consolidated_featured_rate": float(OFFICIAL_WISH_RATES["consolidated_featured_rate"]),
+                "soft_pity_start_community": int(OFFICIAL_WISH_RATES["soft_pity_start_community"]),
+                "hard_pity": int(OFFICIAL_WISH_RATES["hard_pity"]),
+                "implied_streak_trigger": implied_trigger_for_rate(0.55, "streak_reset"),
+                "counter_can_reach_official": implied_trigger_for_rate(0.55, "counter_decrement") is not None,
+            },
+            "state_value": state_values(cfg),
             "config": cfg.model_dump(),
         },
     }

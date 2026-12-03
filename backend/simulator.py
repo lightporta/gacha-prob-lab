@@ -12,6 +12,7 @@ from backend.mechanics import (
     TAG_GUARANTEED,
     TAG_LOST_5050,
     TAG_WON_5050,
+    cr_trigger_at,
     execute_pull,
     hazard_array,
 )
@@ -110,7 +111,7 @@ def simulate_cycles(
         started_r = np.zeros(n, dtype=np.int32)
     r = started_r.copy()
 
-    cr_probs = np.array(cfg.cr_trigger_probs, dtype=np.float64)
+    cr_probs = np.array([cr_trigger_at(r, cfg) for r in range(4)], dtype=np.float64)
     pulls_used = np.zeros(n, dtype=np.int32)
     pity_at_win = np.zeros(n, dtype=np.int32)
     tag_code = np.zeros(n, dtype=np.int8)  # 0: WON_5050, 1: GUARANTEED, 2: CAPTURING_RADIANCE
@@ -204,7 +205,7 @@ def simulate_patches(
     horizon = T if T is not None else cfg.horizon_T
     rng = np.random.default_rng(seed)
     h = hazard_array(cfg)
-    cr_probs = np.array(cfg.cr_trigger_probs, dtype=np.float64)
+    cr_probs = np.array([cr_trigger_at(r, cfg) for r in range(4)], dtype=np.float64)
 
     wallet = np.zeros(n_sims, dtype=np.float64)
     k = np.full(n_sims, cfg.initial_k, dtype=np.int32)
@@ -281,7 +282,10 @@ def simulate_patches(
                     if len(win_idx) > 0:
                         g[win_idx] = 0
                         if cfg.mode == "capturing_radiance":
-                            r[win_idx] = np.maximum(r[win_idx] - 1, 0)
+                            if cfg.cr_variant == "streak_reset":
+                                r[win_idx] = 0
+                            else:
+                                r[win_idx] = np.maximum(r[win_idx] - 1, 0)
                         feat_patch[win_idx] += 1
 
                     rem_idx = fifty_idx[~win_mask]
@@ -297,7 +301,10 @@ def simulate_patches(
 
                         if len(cr_idx) > 0:
                             g[cr_idx] = 0
-                            r[cr_idx] = 1
+                            if cfg.cr_variant == "streak_reset":
+                                r[cr_idx] = 0
+                            else:
+                                r[cr_idx] = 1
                             feat_patch[cr_idx] += 1
 
                         if len(loss_idx) > 0:

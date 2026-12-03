@@ -31,6 +31,23 @@ export interface ExactPatchEntry {
   };
 }
 
+export interface StateValueMeta {
+  support_k: number[];
+  by_g_r: { g: number; r: number; values: number[] }[];
+  cycle_start: number[];
+}
+
+export interface OfficialRates {
+  base_5star_rate: number;
+  consolidated_5star_rate: number;
+  cr_base_trigger_per_wish: number;
+  consolidated_featured_rate: number;
+  soft_pity_start_community: number;
+  hard_pity: number;
+  implied_streak_trigger: number | null;
+  counter_can_reach_official: boolean;
+}
+
 export interface ExactBundle {
   n_any: ExactDistData;
   n1: ExactDistData;
@@ -46,6 +63,9 @@ export interface ExactBundle {
     mu: number;
     sigma2: number;
     stationary_r: number[];
+    featured_share?: number;
+    official?: OfficialRates;
+    state_value?: StateValueMeta;
     config: ModelConfig;
   };
 }

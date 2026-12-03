@@ -1,6 +1,7 @@
 import {
   computeCdf,
   computeFFeat,
+  crTriggerAt,
   effectiveIncome,
   hazardTable,
   ModelConfig,
@@ -376,20 +377,22 @@ export function buildPatchTrajectoriesCsv(cfg: ModelConfig, nSims = 500, seed = 
             featPatch += 1;
           } else {
             const u = rng();
+            const p = crTriggerAt(r, cfg);
             if (u < 0.5) {
               g = 0;
-              if (cfg.mode === 'capturing_radiance') r = Math.max(r - 1, 0);
+              if (cfg.mode === 'capturing_radiance') {
+                r = cfg.cr_variant === 'streak_reset' ? 0 : Math.max(r - 1, 0);
+              }
               featPatch += 1;
-            } else if (
-              cfg.mode === 'capturing_radiance' &&
-              u < 0.5 + 0.5 * (cfg.cr_trigger_probs[r] ?? 0)
-            ) {
+            } else if (cfg.mode === 'capturing_radiance' && u < 0.5 + 0.5 * p) {
               g = 0;
-              r = 1;
+              r = cfg.cr_variant === 'streak_reset' ? 0 : 1;
               featPatch += 1;
             } else {
               g = 1;
-              if (cfg.mode === 'capturing_radiance') r = Math.min(r + 1, 3);
+              if (cfg.mode === 'capturing_radiance') {
+                r = Math.min(r + 1, 3);
+              }
             }
           }
         }

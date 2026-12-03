@@ -4,6 +4,7 @@ import { ControlBar } from './components/ControlBar';
 import { DataInspectorModal } from './components/DataInspectorModal';
 import { DistributionBuilderCanvas } from './components/DistributionBuilderCanvas';
 import { MarkovStateAnimator } from './components/MarkovStateAnimator';
+import { ModelExplainer } from './components/ModelExplainer';
 import { PatchHorizonAnimator } from './components/PatchHorizonAnimator';
 import { useSimulationLoop } from './hooks/useSimulationLoop';
 import {
@@ -58,6 +59,10 @@ export function App(): React.ReactElement {
     sim.reset();
     setResetSignal((s) => s + 1);
   }, [sim]);
+
+  const handleOpenTheory = useCallback(() => {
+    document.getElementById('model-theory')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  }, []);
 
   const handleExport = useCallback(
     async (
@@ -172,6 +177,7 @@ export function App(): React.ReactElement {
         onInstant100k={sim.instant100k}
         onExport={handleExport}
         onOpenInspector={() => setInspectorOpen(true)}
+        onOpenTheory={handleOpenTheory}
         backendStatus={backendStatus}
         cycleCount={sim.sessionRef.current.cycleCount}
       />
@@ -204,13 +210,14 @@ export function App(): React.ReactElement {
           speed={sim.speed}
           resetSignal={resetSignal}
         />
+
+        <ModelExplainer config={config} />
       </main>
 
       <DataInspectorModal
         open={inspectorOpen}
         onClose={() => setInspectorOpen(false)}
         config={config}
-        exactBundle={exactBundle}
         session={sim.sessionRef.current}
         tick={sim.tick}
       />

@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { ExactBundle } from '../api';
 import { ModelConfig, PathTag } from '../sim/engine';
 import { SimulationSession } from '../sim/session';
+import { useI18n } from '../i18n/I18nProvider';
 
 interface DistributionBuilderCanvasProps {
   config: ModelConfig;
@@ -45,8 +46,11 @@ export const DistributionBuilderCanvas: React.FC<DistributionBuilderCanvasProps>
   sessionRef,
   tick,
 }) => {
+  const { t, formatNumber } = useI18n();
   const [viewKind, setViewKind] = useState<'pmf' | 'cdf'>('pmf');
   const [overlayMode, setOverlayMode] = useState<'n1' | 'nm'>('n1');
+  const tRef = useRef(t);
+  tRef.current = t;
 
   const mainCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const sparkCanvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -256,10 +260,10 @@ export const DistributionBuilderCanvas: React.FC<DistributionBuilderCanvasProps>
       const log = sess.convergenceLog;
       if (log.length < 2) {
         ctx.fillStyle = '#64748b';
-        ctx.font = '10px Inter, sans-serif';
+        ctx.font = '10px Inter, "PingFang SC", "Microsoft YaHei", sans-serif';
         ctx.textAlign = 'center';
         ctx.textBaseline = 'middle';
-        ctx.fillText('KS sparkline appears at M ≥ 20', w / 2, h / 2);
+        ctx.fillText(tRef.current('dist.sparkEmpty'), w / 2, h / 2);
         return;
       }
 
@@ -295,7 +299,7 @@ export const DistributionBuilderCanvas: React.FC<DistributionBuilderCanvasProps>
 
     rafId = requestAnimationFrame(frame);
     return () => cancelAnimationFrame(rafId);
-  }, [sessionRef]);
+  }, [sessionRef, t]);
 
   const sess = sessionRef.current;
   const metrics = sess.computeCurrentMetrics();
@@ -308,20 +312,24 @@ export const DistributionBuilderCanvas: React.FC<DistributionBuilderCanvasProps>
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div>
           <h2 className="text-sm font-semibold text-slate-100">
-            2. Real-Time Distribution Builder ({activeNm ? `N_${config.target_copies}` : 'N₁'} Convergence)
+            {t('dist.title', {
+              target: activeNm
+                ? t('dist.targetNm', { m: config.target_copies })
+                : t('dist.targetN1'),
+            })}
           </h2>
           <div className="flex flex-wrap items-center gap-3 text-[11px] text-slate-400 mt-0.5">
             <span className="inline-flex items-center gap-1">
-              <span className="h-2 w-2 rounded-sm bg-cyan-400" /> WON_5050
+              <span className="h-2 w-2 rounded-sm bg-cyan-400" /> {t('dist.legend.won')}
             </span>
             <span className="inline-flex items-center gap-1">
-              <span className="h-2 w-2 rounded-sm bg-amber-400" /> GUARANTEED_AFTER_LOSS
+              <span className="h-2 w-2 rounded-sm bg-amber-400" /> {t('dist.legend.guaranteed')}
             </span>
             <span className="inline-flex items-center gap-1">
-              <span className="h-2 w-2 rounded-sm bg-fuchsia-400" /> CAPTURING_RADIANCE
+              <span className="h-2 w-2 rounded-sm bg-fuchsia-400" /> {t('dist.legend.cr')}
             </span>
             <span className="inline-flex items-center gap-1 text-slate-200">
-              <span className="w-3 border-t-2 border-dashed border-slate-100" /> Exact Analytical
+              <span className="w-3 border-t-2 border-dashed border-slate-100" /> {t('dist.legend.exact')}
             </span>
           </div>
         </div>
@@ -335,7 +343,7 @@ export const DistributionBuilderCanvas: React.FC<DistributionBuilderCanvasProps>
                   overlayMode === 'n1' ? 'bg-slate-700 text-slate-100' : 'text-slate-400'
                 }`}
               >
-                N₁ Cycle
+                {t('dist.overlayN1')}
               </button>
               <button
                 onClick={() => setOverlayMode('nm')}
@@ -344,7 +352,7 @@ export const DistributionBuilderCanvas: React.FC<DistributionBuilderCanvasProps>
                   overlayMode === 'nm' ? 'bg-slate-700 text-slate-100' : 'text-slate-400'
                 }`}
               >
-                Exact N_{config.target_copies}
+                {t('dist.overlayNm', { m: config.target_copies })}
               </button>
             </div>
           )}
@@ -356,7 +364,7 @@ export const DistributionBuilderCanvas: React.FC<DistributionBuilderCanvasProps>
                 viewKind === 'pmf' ? 'bg-cyan-500/20 text-cyan-200' : 'text-slate-400'
               }`}
             >
-              PMF
+              {t('dist.pmf')}
             </button>
             <button
               onClick={() => setViewKind('cdf')}
@@ -364,7 +372,7 @@ export const DistributionBuilderCanvas: React.FC<DistributionBuilderCanvasProps>
                 viewKind === 'cdf' ? 'bg-cyan-500/20 text-cyan-200' : 'text-slate-400'
               }`}
             >
-              CDF
+              {t('dist.cdf')}
             </button>
           </div>
         </div>
@@ -378,13 +386,13 @@ export const DistributionBuilderCanvas: React.FC<DistributionBuilderCanvasProps>
       {/* Live Convergence HUD */}
       <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
         <div className="rounded-lg border border-slate-800 bg-slate-950/70 px-3 py-2">
-          <div className="text-[10px] uppercase tracking-wider text-slate-400">Samples M</div>
+          <div className="text-[10px] uppercase tracking-wider text-slate-400">{t('dist.samples')}</div>
           <div className="text-base font-mono font-semibold text-slate-100">
-            {metrics.sample_size_M.toLocaleString()}
+            {formatNumber(metrics.sample_size_M)}
           </div>
         </div>
         <div className="rounded-lg border border-slate-800 bg-slate-950/70 px-3 py-2">
-          <div className="text-[10px] uppercase tracking-wider text-slate-400">Mean (Emp / Exact)</div>
+          <div className="text-[10px] uppercase tracking-wider text-slate-400">{t('dist.mean')}</div>
           <div className="text-sm font-mono font-semibold text-cyan-300">
             {metrics.sample_size_M > 0 ? metrics.emp_mean.toFixed(2) : '—'}{' '}
             <span className="text-slate-500">/</span>{' '}
@@ -394,7 +402,7 @@ export const DistributionBuilderCanvas: React.FC<DistributionBuilderCanvasProps>
           </div>
         </div>
         <div className="rounded-lg border border-slate-800 bg-slate-950/70 px-3 py-2">
-          <div className="text-[10px] uppercase tracking-wider text-slate-400">Std Dev (Emp / Exact)</div>
+          <div className="text-[10px] uppercase tracking-wider text-slate-400">{t('dist.std')}</div>
           <div className="text-sm font-mono font-semibold text-amber-300">
             {metrics.sample_size_M > 1 ? metrics.emp_std.toFixed(2) : '—'}{' '}
             <span className="text-slate-500">/</span>{' '}
@@ -404,14 +412,14 @@ export const DistributionBuilderCanvas: React.FC<DistributionBuilderCanvasProps>
           </div>
         </div>
         <div className="rounded-lg border border-slate-800 bg-slate-950/70 px-3 py-2">
-          <div className="text-[10px] uppercase tracking-wider text-slate-400">KS Distance</div>
+          <div className="text-[10px] uppercase tracking-wider text-slate-400">{t('dist.ks')}</div>
           <div className="text-base font-mono font-semibold text-emerald-400">
             {metrics.sample_size_M > 0 ? metrics.ks_statistic.toFixed(4) : '—'}
           </div>
         </div>
         <div className="col-span-2 sm:col-span-1 rounded-lg border border-slate-800 bg-slate-950/70 p-1 flex flex-col">
           <div className="text-[9px] uppercase tracking-wider text-slate-500 px-1.5">
-            KS vs log(M)
+            {t('dist.ksSpark')}
           </div>
           <div className="flex-1 min-h-[34px]">
             <canvas ref={sparkCanvasRef} className="w-full h-full block" />

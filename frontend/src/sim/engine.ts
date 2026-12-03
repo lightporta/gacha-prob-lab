@@ -1,5 +1,15 @@
 export type PullMode = 'classic_5050' | 'capturing_radiance';
 
+/**
+ * How the Capturing Radiance counter is updated when a 50/50 is won.
+ *
+ * - `counter_decrement`: loss +1, win −1 (clamped at 0). The classic community
+ *   counter model; consolidated win rate is 5/9 ≈ 55.56% with p = [0,0,0,1].
+ * - `streak_reset`: loss +1, win resets to 0. A constant trigger calibrated to
+ *   the officially published 55.000% aggregate.
+ */
+export type CRVariant = 'counter_decrement' | 'streak_reset';
+
 export type PathTag =
   | 'WON_5050'
   | 'GUARANTEED_AFTER_LOSS'
@@ -11,6 +21,7 @@ export interface ModelConfig {
   starglitter_rebate: number;
   banner_desire_prob: number;
   mode: PullMode;
+  cr_variant: CRVariant;
   cr_trigger_probs: [number, number, number, number];
   base_rate: number;
   soft_pity_start: number;
@@ -31,11 +42,27 @@ export const PRESETS = {
 
 export const REBATE_ON = 0.117;
 
+/** Publicly disclosed Genshin Impact character-event-wish figures. */
+export const OFFICIAL = {
+  /** Base probability of a 5-star per wish. */
+  base5StarRate: 0.006,
+  /** Consolidated probability of a 5-star (includes pity). */
+  consolidated5StarRate: 0.016,
+  /** Base probability of triggering Capturing Radiance (per wish). */
+  crBaseTrigger: 0.00018,
+  /** Consolidated probability that a 5-star is the promotional character. */
+  consolidatedFeaturedRate: 0.55,
+  /** Community-observed soft-pity threshold (not published). */
+  softPityStart: 73,
+  hardPity: 90,
+} as const;
+
 export const DEFAULT_CONFIG: ModelConfig = {
   primogems_per_version: 10400,
   starglitter_rebate: 0.0,
   banner_desire_prob: 1.0,
   mode: 'classic_5050',
+  cr_variant: 'counter_decrement',
   cr_trigger_probs: [0.0, 0.0, 0.0, 1.0],
   base_rate: 0.006,
   soft_pity_start: 73,
@@ -106,12 +133,16 @@ export function fiveStarOutcomes(g: number, r: number, cfg: ModelConfig): FiveSt
     ];
   }
 
-  const p = cfg.cr_trigger_probs[r] ?? 0;
+  // r = 3 is the guaranteed-rescue state in both CR variants, so the
+  // fourth trigger probability is fixed at 1 regardless of the stored vector.
+  const p = r >= 3 ? 1.0 : (cfg.cr_trigger_probs[r] ?? 0);
+  const winR = cfg.cr_variant === 'streak_reset' ? 0 : Math.max(r - 1, 0);
+  const crR = cfg.cr_variant === 'streak_reset' ? 0 : 1;
   const out: FiveStarOutcome[] = [
-    { prob: 0.5, featured: true, tag: 'WON_5050', newG: 0, newR: Math.max(r - 1, 0) },
+    { prob: 0.5, featured: true, tag: 'WON_5050', newG: 0, newR: winR },
   ];
   if (p > 0) {
-    out.push({ prob: 0.5 * p, featured: true, tag: 'CAPTURING_RADIANCE', newG: 0, newR: 1 });
+    out.push({ prob: 0.5 * p, featured: true, tag: 'CAPTURING_RADIANCE', newG: 0, newR: crR });
   }
   if (p < 1) {
     out.push({
@@ -262,6 +293,11 @@ export function runCycle(
   }
 }
 
+/** Trigger probability at the 50/50 radiance counter r; r = 3 is always forced. */
+export function crTriggerAt(r: number, cfg: ModelConfig): number {
+  return r >= 3 ? 1.0 : (cfg.cr_trigger_probs[r] ?? 0);
+}
+
 export function stationaryR(cfg: ModelConfig): [number, number, number, number] {
   if (cfg.mode === 'classic_5050') return [1, 0, 0, 0];
   const T = [
@@ -271,9 +307,11 @@ export function stationaryR(cfg: ModelConfig): [number, number, number, number] 
     [0, 0, 0, 0],
   ];
   for (let r = 0; r < 4; r++) {
-    const p = cfg.cr_trigger_probs[r] ?? 0;
-    T[r][Math.max(r - 1, 0)] += 0.5;
-    T[r][1] += 0.5 * p;
+    const p = crTriggerAt(r, cfg);
+    const winTarget = cfg.cr_variant === 'streak_reset' ? 0 : Math.max(r - 1, 0);
+    const crTarget = cfg.cr_variant === 'streak_reset' ? 0 : 1;
+    T[r][winTarget] += 0.5;
+    T[r][crTarget] += 0.5 * p;
     T[r][Math.min(r + 1, 3)] += 0.5 * (1 - p);
   }
   let pi = [1, 0, 0, 0];
@@ -299,9 +337,53 @@ export function consolidatedWinRate(cfg: ModelConfig): number {
   const pi = stationaryR(cfg);
   let wr = 0;
   for (let r = 0; r < 4; r++) {
-    wr += pi[r] * (0.5 + 0.5 * (cfg.cr_trigger_probs[r] ?? 0));
+    wr += pi[r] * (0.5 + 0.5 * crTriggerAt(r, cfg));
   }
   return wr;
+}
+
+function winRateWithTrigger(p: number, variant: CRVariant): number {
+  return consolidatedWinRate({
+    ...DEFAULT_CONFIG,
+    mode: 'capturing_radiance',
+    cr_variant: variant,
+    cr_trigger_probs: [p, p, p, 1],
+  });
+}
+
+/**
+ * Solve for the constant 50/50 trigger probability that makes the consolidated
+ * win rate equal `target`. Returns null when the target is unreachable for the
+ * chosen variant — notably the counter-decrement variant already starts at
+ * 5/9 ≈ 55.56% with zero triggers, so it cannot reach 55.000%.
+ */
+export function calibrateTriggerProbs(
+  variant: CRVariant,
+  target: number = OFFICIAL.consolidatedFeaturedRate
+): number | null {
+  const lo = winRateWithTrigger(0, variant);
+  const hi = winRateWithTrigger(1, variant);
+  if (target < lo - 1e-12 || target > hi + 1e-12) return null;
+  let a = 0;
+  let b = 1;
+  for (let i = 0; i < 64; i++) {
+    const mid = (a + b) / 2;
+    if (winRateWithTrigger(mid, variant) < target) a = mid;
+    else b = mid;
+  }
+  return (a + b) / 2;
+}
+
+/** p that yields exactly 55.000% under the streak-reset model (≈ 4.2122%). */
+export const OFFICIAL_STREAK_TRIGGER = calibrateTriggerProbs('streak_reset') ?? 0;
+
+export function officialCalibratedConfig(cfg: ModelConfig): ModelConfig {
+  return {
+    ...cfg,
+    mode: 'capturing_radiance',
+    cr_variant: 'streak_reset',
+    cr_trigger_probs: [OFFICIAL_STREAK_TRIGGER, OFFICIAL_STREAK_TRIGGER, OFFICIAL_STREAK_TRIGGER, 1.0],
+  };
 }
 
 export function computeFAny(cfg: ModelConfig): Float64Array {
@@ -380,6 +462,75 @@ export function pmfMoments(pmf: ArrayLike<number>): {
     P50: q(0.5),
     P90: q(0.9),
   };
+}
+
+export interface StateValueData {
+  support_k: number[];
+  by_g_r: { g: number; r: number; values: number[] }[];
+  cycle_start: number[];
+}
+
+/**
+ * Exact cost-to-go V(k,g,r): expected pulls until the next featured 5-star.
+ *
+ * From g = 1 the next 5-star is guaranteed featured, so V is a pure
+ * waiting-time tail. From g = 0 a loss lands in (0,1,r+1), whose value is
+ * already known, so the backward recursion is closed-form — no linear solve.
+ */
+export function computeStateValues(cfg: ModelConfig): StateValueData {
+  const K = cfg.hard_pity;
+  const R = cfg.mode === 'capturing_radiance' ? 4 : 1;
+  const h = hazardTable(cfg);
+
+  const guarantee: number[][] = [];
+  for (let r = 0; r < R; r++) {
+    const v = new Array<number>(K);
+    v[K - 1] = 1;
+    for (let k = K - 2; k >= 0; k--) {
+      v[k] = 1 + (1 - h[k]) * v[k + 1];
+    }
+    guarantee.push(v);
+  }
+
+  const fifty: number[][] = [];
+  for (let r = 0; r < R; r++) {
+    const p = crTriggerAt(r, cfg);
+    const lossProb = 0.5 * (1 - p);
+    const nextGuaranteed =
+      guarantee[cfg.mode === 'capturing_radiance' ? Math.min(r + 1, 3) : 0][0];
+    const a = new Array<number>(K);
+    const b = new Array<number>(K);
+    a[K - 1] = 1;
+    // At k = K - 1 the next pull is hard pity (h = 1); a 50/50 loss still
+    // adds a guaranteed 5-star, so the loss term survives.
+    b[K - 1] = lossProb;
+    for (let k = K - 2; k >= 0; k--) {
+      const hk = h[k];
+      a[k] = 1 + (1 - hk) * a[k + 1];
+      b[k] = (1 - hk) * b[k + 1] + hk * lossProb;
+    }
+    const v = new Array<number>(K);
+    for (let k = 0; k < K; k++) v[k] = a[k] + b[k] * nextGuaranteed;
+    fifty.push(v);
+  }
+
+  const byGR: { g: number; r: number; values: number[] }[] = [];
+  for (let g = 0; g < 2; g++) {
+    for (let r = 0; r < R; r++) {
+      byGR.push({ g, r, values: g === 0 ? fifty[r].slice() : guarantee[r].slice() });
+    }
+  }
+
+  return {
+    support_k: Array.from({ length: K }, (_, i) => i),
+    by_g_r: byGR,
+    cycle_start: fifty.map((v) => v[0]),
+  };
+}
+
+/** Steady-state fraction of 5-stars that are the featured character. */
+export function featuredShare(cfg: ModelConfig): number {
+  return 1 / (2 - consolidatedWinRate(cfg));
 }
 
 export interface PatchSummaryRow {
@@ -467,18 +618,16 @@ export function simulatePatchBatchClient(
             featPatch += 1;
           } else {
             const u = rng();
+            const p = crTriggerAt(rArr[s], cfg);
             if (u < 0.5) {
               gArr[s] = 0;
               if (cfg.mode === 'capturing_radiance') {
-                rArr[s] = Math.max(rArr[s] - 1, 0);
+                rArr[s] = cfg.cr_variant === 'streak_reset' ? 0 : Math.max(rArr[s] - 1, 0);
               }
               featPatch += 1;
-            } else if (
-              cfg.mode === 'capturing_radiance' &&
-              u < 0.5 + 0.5 * (cfg.cr_trigger_probs[rArr[s]] ?? 0)
-            ) {
+            } else if (cfg.mode === 'capturing_radiance' && u < 0.5 + 0.5 * p) {
               gArr[s] = 0;
-              rArr[s] = 1;
+              rArr[s] = cfg.cr_variant === 'streak_reset' ? 0 : 1;
               featPatch += 1;
             } else {
               gArr[s] = 1;

@@ -1,6 +1,14 @@
-import React, { useEffect, useRef, useState } from 'react';
-import { hazard, ModelConfig, PullEvent, StepperState } from '../sim/engine';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import {
+  computeStateValues,
+  hazard,
+  ModelConfig,
+  PathTag,
+  PullEvent,
+  StepperState,
+} from '../sim/engine';
 import { SimulationSession, TickerItem } from '../sim/session';
+import { useI18n } from '../i18n/I18nProvider';
 
 interface MarkovStateAnimatorProps {
   config: ModelConfig;
@@ -9,6 +17,8 @@ interface MarkovStateAnimatorProps {
   lastEventRef: React.MutableRefObject<PullEvent | null>;
   tick: number;
 }
+
+const SANS = 'Inter, "PingFang SC", "Microsoft YaHei", ui-sans-serif, sans-serif';
 
 function setupCanvas(canvas: HTMLCanvasElement): { ctx: CanvasRenderingContext2D; w: number; h: number } | null {
   const rect = canvas.getBoundingClientRect();
@@ -33,6 +43,8 @@ export const MarkovStateAnimator: React.FC<MarkovStateAnimatorProps> = ({
   lastEventRef,
   tick,
 }) => {
+  const { t, formatNumber } = useI18n();
+  void tick;
   const [logScale, setLogScale] = useState(false);
   const hazardCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const stateCanvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -40,6 +52,8 @@ export const MarkovStateAnimator: React.FC<MarkovStateAnimatorProps> = ({
   logScaleRef.current = logScale;
   const cfgRef = useRef(config);
   cfgRef.current = config;
+  const tRef = useRef(t);
+  tRef.current = t;
 
   // Animation state kept outside React
   const animRef = useRef({
@@ -57,6 +71,7 @@ export const MarkovStateAnimator: React.FC<MarkovStateAnimatorProps> = ({
       const info = setupCanvas(canvas);
       if (!info) return;
       const { ctx, w, h } = info;
+      const tr = tRef.current;
       ctx.clearRect(0, 0, w, h);
 
       const padL = 40;
@@ -120,14 +135,14 @@ export const MarkovStateAnimator: React.FC<MarkovStateAnimatorProps> = ({
       }
 
       // Zone labels
-      ctx.font = '10px Inter, sans-serif';
+      ctx.font = `10px ${SANS}`;
       ctx.fillStyle = 'rgba(103, 232, 249, 0.75)';
       ctx.textAlign = 'left';
-      ctx.fillText('0.6% Base Zone (1–73)', padL + 6, padT + 6);
+      ctx.fillText(tr('markov.canvas.baseZone'), padL + 6, padT + 6);
 
       ctx.fillStyle = 'rgba(251, 191, 36, 0.85)';
       ctx.textAlign = 'right';
-      ctx.fillText('Soft Pity Ramp', xHard - 8, padT + 6);
+      ctx.fillText(tr('markov.canvas.softRamp'), xHard - 8, padT + 6);
 
       // Hazard curve
       ctx.beginPath();
@@ -185,6 +200,7 @@ export const MarkovStateAnimator: React.FC<MarkovStateAnimatorProps> = ({
       const info = setupCanvas(canvas);
       if (!info) return;
       const { ctx, w, h } = info;
+      const tr = tRef.current;
       ctx.clearRect(0, 0, w, h);
 
       const cy = h * 0.52;
@@ -236,9 +252,9 @@ export const MarkovStateAnimator: React.FC<MarkovStateAnimatorProps> = ({
       ctx.stroke();
 
       ctx.fillStyle = '#94a3b8';
-      ctx.font = '10px Inter, sans-serif';
+      ctx.font = `10px ${SANS}`;
       ctx.textAlign = 'center';
-      ctx.fillText('PITY k', xK, cy - 12);
+      ctx.fillText(tr('markov.canvas.pity'), xK, cy - 12);
       ctx.fillStyle = '#f8fafc';
       ctx.font = 'bold 18px ui-monospace, monospace';
       ctx.fillText(`${st.k}/${cfg.hard_pity}`, xK, cy + 12);
@@ -257,11 +273,11 @@ export const MarkovStateAnimator: React.FC<MarkovStateAnimatorProps> = ({
       ctx.stroke();
 
       ctx.fillStyle = '#94a3b8';
-      ctx.font = '10px Inter, sans-serif';
-      ctx.fillText('STATE g', xG, cy - 12);
+      ctx.font = `10px ${SANS}`;
+      ctx.fillText(tr('markov.canvas.state'), xG, cy - 12);
       ctx.fillStyle = st.g === 1 ? '#fbbf24' : '#67e8f9';
-      ctx.font = 'bold 12px Inter, sans-serif';
-      ctx.fillText(st.g === 1 ? 'GUARANTEED' : '50 / 50', xG, cy + 10);
+      ctx.font = `bold 12px ${SANS}`;
+      ctx.fillText(st.g === 1 ? tr('markov.canvas.guaranteed') : tr('markov.canvas.fifty'), xG, cy + 10);
 
       // Animated coin flip indicator on 50/50 events
       if (anim.flashAlpha > 0.05 && (anim.flashKind === 'won' || anim.flashKind === 'lost' || anim.flashKind === 'cr')) {
@@ -293,8 +309,12 @@ export const MarkovStateAnimator: React.FC<MarkovStateAnimatorProps> = ({
       ctx.stroke();
 
       ctx.fillStyle = isCR ? '#c084fc' : '#64748b';
-      ctx.font = '10px Inter, sans-serif';
-      ctx.fillText(isCR ? `RADIANCE r=${st.r}` : 'CR OFF (r=0)', xR, cy - 12);
+      ctx.font = `10px ${SANS}`;
+      ctx.fillText(
+        isCR ? tr('markov.canvas.radiance', { r: st.r }) : tr('markov.canvas.crOff'),
+        xR,
+        cy - 12
+      );
 
       // 4 Pips for r = 0..3
       for (let i = 0; i < 4; i++) {
@@ -313,8 +333,8 @@ export const MarkovStateAnimator: React.FC<MarkovStateAnimatorProps> = ({
       // Rescue flash label
       if (anim.flashAlpha > 0.1 && anim.flashKind === 'cr') {
         ctx.fillStyle = `rgba(232, 121, 249, ${anim.flashAlpha})`;
-        ctx.font = 'bold 11px Inter, sans-serif';
-        ctx.fillText('CR RESCUE!', xR, cy - 36);
+        ctx.font = `bold 11px ${SANS}`;
+        ctx.fillText(tr('markov.canvas.crRescue'), xR, cy - 36);
       }
     };
 
@@ -364,29 +384,51 @@ export const MarkovStateAnimator: React.FC<MarkovStateAnimatorProps> = ({
 
     rafId = requestAnimationFrame(frame);
     return () => cancelAnimationFrame(rafId);
-  }, [stepperRef, lastEventRef]);
+  }, [stepperRef, lastEventRef, t]);
 
   const st = stepperRef.current;
   const ticker: TickerItem[] = sessionRef.current.ticker;
   const curRate = (hazard(Math.min(config.hard_pity, st.k + 1), config) * 100).toFixed(2);
 
+  const stateValues = useMemo(() => computeStateValues(config), [config]);
+  const currentValueEntry = stateValues.by_g_r.find(
+    (entry) => entry.g === st.g && entry.r === (config.mode === 'capturing_radiance' ? st.r : 0)
+  );
+  const currentValue = currentValueEntry?.values[Math.min(st.k, currentValueEntry.values.length - 1)];
+
+  const tagLabel = (tag: PathTag): string => {
+    if (tag === 'WON_5050') return t('markov.tag.won');
+    if (tag === 'GUARANTEED_AFTER_LOSS') return t('markov.tag.guaranteed');
+    if (tag === 'CAPTURING_RADIANCE') return t('markov.tag.cr');
+    return t('markov.tag.lost');
+  };
+
   return (
     <section className="rounded-xl border border-slate-800 bg-slate-900/70 p-4 flex flex-col gap-3">
       <div className="flex items-center justify-between gap-2">
         <div>
-          <h2 className="text-sm font-semibold text-slate-100">
-            1. Live Markov State &amp; Hazard Animator
-          </h2>
+          <h2 className="text-sm font-semibold text-slate-100">{t('markov.title')}</h2>
           <p className="text-[11px] text-slate-400">
-            Pull #{st.pullIndex.toLocaleString()} • Current h({st.k + 1}) ={' '}
-            <span className="font-mono text-cyan-300">{curRate}%</span>
+            {t('markov.headline', {
+              pulls: formatNumber(st.pullIndex),
+              k: st.k + 1,
+              rate: curRate,
+            })}
+          </p>
+          <p
+            className="text-[11px] text-slate-500"
+            title={t('markov.stateValueTooltip')}
+          >
+            {t('markov.stateValue', {
+              value: currentValue !== undefined ? currentValue.toFixed(2) : '—',
+            })}
           </p>
         </div>
         <button
           onClick={() => setLogScale((v) => !v)}
           className="px-2 py-1 rounded border border-slate-700 bg-slate-950 text-[11px] font-mono text-slate-300 hover:bg-slate-800 cursor-pointer"
         >
-          Y: {logScale ? 'Log' : 'Linear'}
+          {logScale ? t('markov.scaleLog') : t('markov.scaleLinear')}
         </button>
       </div>
 
@@ -403,20 +445,17 @@ export const MarkovStateAnimator: React.FC<MarkovStateAnimatorProps> = ({
       {/* Live 5-Star Event Ticker */}
       <div className="flex flex-col gap-1.5">
         <div className="flex items-center justify-between text-[11px] text-slate-400">
-          <span className="font-medium">Live 5-Star Event Ticker</span>
-          <span className="font-mono">Cycle Pulls: {st.cyclePulls}</span>
+          <span className="font-medium">{t('markov.ticker')}</span>
+          <span className="font-mono">{t('markov.cyclePulls', { n: st.cyclePulls })}</span>
         </div>
         <div className="h-32 overflow-y-auto rounded-lg border border-slate-800/80 bg-slate-950/80 divide-y divide-slate-800/60 text-[11px]">
           {ticker.length === 0 ? (
-            <div className="h-full flex items-center justify-center text-slate-500">
-              Press Play or +1 Featured to observe 5-star transitions
+            <div className="h-full flex items-center justify-center text-slate-500 text-center px-3">
+              {t('markov.empty')}
             </div>
           ) : (
             ticker.map((item) => (
-              <div
-                key={`${item.id}-${tick ? 0 : 0}`}
-                className="flex items-center justify-between px-2.5 py-1.5"
-              >
+              <div key={item.id} className="flex items-center justify-between px-2.5 py-1.5">
                 <div className="flex items-center gap-2">
                   <span className="font-mono text-slate-500">#{item.pullIndex}</span>
                   <span
@@ -430,12 +469,12 @@ export const MarkovStateAnimator: React.FC<MarkovStateAnimatorProps> = ({
                         : 'bg-rose-500/15 text-rose-300'
                     }`}
                   >
-                    {item.tag}
+                    {tagLabel(item.tag)}
                   </span>
                 </div>
                 <span className="font-mono text-slate-300">
-                  pity={item.pityAtEvent}
-                  {item.featured ? ` • cycle=${item.cyclePulls}` : ''}
+                  {t('markov.pity', { pity: item.pityAtEvent })}
+                  {item.featured ? ` • ${t('markov.cycle', { cycle: item.cyclePulls })}` : ''}
                 </span>
               </div>
             ))

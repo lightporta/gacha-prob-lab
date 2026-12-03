@@ -10,12 +10,12 @@ from fastapi.responses import Response
 import numpy as np
 from pydantic import BaseModel, Field
 
-from backend.config import PRESETS, REBATE_ON, ModelConfig
-from backend.exact_solver import exact_bundle
+from backend.config import OFFICIAL_WISH_RATES, PRESETS, REBATE_ON, ModelConfig
+from backend.exact_solver import exact_bundle, implied_trigger_for_rate
 from backend.mechanics import TAG_CAPTURING_RADIANCE, TAG_GUARANTEED, TAG_WON_5050
 from backend.simulator import convergence_log, simulate_cycles, simulate_patches
 
-app = FastAPI(title="Gacha Probability Modeling Engine", version="1.0.0")
+app = FastAPI(title="Gacha Probability Modeling Engine", version="1.1.0")
 
 app.add_middleware(
     CORSMiddleware,
@@ -56,6 +56,17 @@ def health() -> dict:
 @app.get("/api/presets")
 def presets() -> dict:
     return {"presets": PRESETS, "rebate_on": REBATE_ON}
+
+
+@app.get("/api/model")
+def model_info() -> dict:
+    """Official disclosures, CR variants, and the calibrated 55.000% trigger."""
+    return {
+        "official": OFFICIAL_WISH_RATES,
+        "cr_variants": ["counter_decrement", "streak_reset"],
+        "implied_streak_trigger": implied_trigger_for_rate(0.55, "streak_reset"),
+        "counter_can_reach_official": implied_trigger_for_rate(0.55, "counter_decrement") is not None,
+    }
 
 
 @app.post("/api/exact")

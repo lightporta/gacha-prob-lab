@@ -61,8 +61,22 @@ export function useSimulationLoop(cfg: ModelConfig, seed = 42): SimulationContro
     setTick((t) => t + 1);
   }, [seed]);
 
-  // Reset when model config parameters change
-  const cfgKey = JSON.stringify(cfg);
+  // Only the pull chain (hazard + CR kernel + initial state) invalidates the
+  // live session. Income, horizon, target copies and desire probability are
+  // downstream planning knobs, so dragging those sliders must not wipe the
+  // accumulated histogram.
+  const pullCfgKey = JSON.stringify({
+    mode: cfg.mode,
+    cr_variant: cfg.cr_variant,
+    cr_trigger_probs: cfg.cr_trigger_probs,
+    base_rate: cfg.base_rate,
+    soft_pity_start: cfg.soft_pity_start,
+    ramp: cfg.ramp,
+    hard_pity: cfg.hard_pity,
+    initial_k: cfg.initial_k,
+    initial_g: cfg.initial_g,
+    initial_r: cfg.initial_r,
+  });
   useEffect(() => {
     rngRef.current = mulberry32(seed);
     hazardRef.current = hazardTable(cfgRef.current);
@@ -70,7 +84,8 @@ export function useSimulationLoop(cfg: ModelConfig, seed = 42): SimulationContro
     sessionRef.current = new SimulationSession(cfgRef.current);
     lastEventRef.current = null;
     setTick((t) => t + 1);
-  }, [cfgKey, seed]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pullCfgKey, seed]);
 
   const stepOnePull = useCallback(() => {
     const ev = stepPull(stepperRef.current, cfgRef.current, rngRef.current, hazardRef.current);

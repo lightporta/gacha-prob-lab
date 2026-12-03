@@ -14,6 +14,16 @@ PRESETS: dict[str, int] = {
 
 REBATE_ON: float = 0.117
 
+# Officially disclosed character-event-wish figures (HoYoverse).
+OFFICIAL_WISH_RATES: dict[str, float | int] = {
+    "base_5star_rate": 0.006,
+    "consolidated_5star_rate": 0.016,
+    "cr_base_trigger_per_wish": 0.00018,
+    "consolidated_featured_rate": 0.55,
+    "soft_pity_start_community": 73,
+    "hard_pity": 90,
+}
+
 
 class ModelConfig(BaseModel):
     """Configuration for Genshin Impact character banner probability modeling.
@@ -21,14 +31,20 @@ class ModelConfig(BaseModel):
     Capturing Radiance (`mode="capturing_radiance"`):
         State tracks `(k, g, r)` where `r in {0, 1, 2, 3}` is the consecutive
         50/50 loss counter. When `g == 0` and a 5-star occurs, with trigger
-        probability `p = cr_trigger_probs[r]`:
-          - `0.5` -> featured (`WON_5050`), `r -> max(r - 1, 0)`, `g -> 0`
-          - `0.5 * p` -> featured (`CAPTURING_RADIANCE`), `r -> 1`, `g -> 0`
-          - `0.5 * (1 - p)` -> non-featured (`LOST_5050`), `r -> min(r + 1, 3)`, `g -> 1`
-        With default `cr_trigger_probs = [0.0, 0.0, 0.0, 1.0]`, reaching `r == 3`
-        forces a Capturing Radiance rescue (`p_3 = 1.0`, resetting `r -> 1`),
-        producing stationary cycle-start probabilities `pi = (1/3, 1/3, 2/9, 1/9)`
-        and a consolidated 50/50 win rate of `0.5 + 0.5 * (1/9) = 5/9 ≈ 0.5556`.
+        probability `p = cr_trigger_probs[r]` (`p_3` is always forced to 1):
+          - `0.5` -> featured (`WON_5050`), `g -> 0`
+          - `0.5 * p` -> featured (`CAPTURING_RADIANCE`), `g -> 0`
+          - `0.5 * (1 - p)` -> non-featured (`LOST_5050`), `g -> 1`
+
+        `cr_variant` decides how a won 50/50 updates the counter:
+          - `counter_decrement`: win -> `max(r - 1, 0)` (classic community
+            counter model). With `[0, 0, 0, 1]` the stationary cycle-start
+            distribution is `pi = (1/3, 1/3, 2/9, 1/9)` and the consolidated
+            50/50 win rate is `0.5 + 0.5 * (1/9) = 5/9 ~ 0.5556`.
+          - `streak_reset`: win -> 0, a forced rescue after three consecutive
+            losses. Zero triggers give `8/15 ~ 0.5333`; a constant trigger of
+            about `0.042122` on every 50/50 reproduces the officially published
+            consolidated 55.000% exactly.
     """
 
     primogems_per_version: float = Field(default=10400.0, ge=0.0)
@@ -36,6 +52,7 @@ class ModelConfig(BaseModel):
     banner_desire_prob: float = Field(default=1.0, gt=0.0, le=1.0)
 
     mode: Literal["classic_5050", "capturing_radiance"] = "classic_5050"
+    cr_variant: Literal["counter_decrement", "streak_reset"] = "counter_decrement"
     cr_trigger_probs: list[float] = Field(default_factory=lambda: [0.0, 0.0, 0.0, 1.0])
 
     base_rate: float = Field(default=0.006, gt=0.0, le=1.0)
@@ -89,6 +106,7 @@ class ModelConfig(BaseModel):
             float(self.starglitter_rebate),
             float(self.banner_desire_prob),
             self.mode,
+            self.cr_variant,
             tuple(float(x) for x in self.cr_trigger_probs),
             float(self.base_rate),
             int(self.soft_pity_start),
